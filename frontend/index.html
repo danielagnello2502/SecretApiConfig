@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Secret API Config — Zama FHEVM</title>
+  <style>
+    :root{--bg:#f6f8fb;--card:#fff;--text:#111827;--muted:#64748b;--accent:#2563eb;--teal:#0ea5a3;--border:#e6eef8;--br:12px;--shadow:0 8px 24px rgba(20,30,60,.06)}
+    *{box-sizing:border-box} body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);padding:22px}
+    .wrap{max-width:1000px;margin:0 auto} header.hero{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+    .logo{font-weight:800;font-size:1.2rem}.badge{background:#fff;border:1px solid var(--border);padding:6px 10px;border-radius:999px;color:#475569}
+    .btn{background:var(--accent);color:#fff;padding:9px 14px;border-radius:999px;border:none;cursor:pointer}
+    .btn.teal{background:var(--teal)}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:var(--br);padding:18px;margin-bottom:16px;box-shadow:var(--shadow)}
+    label{display:block;color:#64748b;font-weight:600;margin:10px 0 6px}
+    input{padding:10px;border-radius:10px;border:1px solid var(--border);width:100%}
+    pre{white-space:pre-wrap;word-break:break-all;background:#f8fafc;padding:10px;border-radius:8px;border:1px dashed var(--border)}
+    .result{padding:12px;border-radius:10px;border:1px dashed var(--border);text-align:center;font-weight:700}
+    .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .small{font-size:13px;color:#64748b} .status{margin-top:10px;color:#64748b;font-size:13px}
+  </style>
+</head>
+<body>
+<main class="wrap">
+  <header class="hero">
+    <div class="logo">Secret <span style="color:#06b6d4">API</span> Config</div>
+    <div id="netBadge" class="badge">Network: —</div>
+    <div id="ctrBadge" class="badge">Contract: —</div>
+    <div style="margin-left:auto"><button id="connectBtn" class="btn">Connect Wallet</button></div>
+  </header>
+
+  <!-- Admin -->
+  <section class="card">
+    <h3>Owner: configurations</h3>
+    <label>Config (string → configId = keccak256)</label>
+    <input id="cfgStr" placeholder="service-x-api"/>
+    <div class="row">
+      <div style="flex:1;min-width:240px">
+        <label>Owner</label>
+        <input id="ownerAddr" placeholder="0x..."/>
+      </div>
+      <div style="flex:1;min-width:480px">
+        <label>API Key (32 bytes hex, ex. 0x…64hex)</label>
+        <input id="apiKeyHex" placeholder="0xaaaaaaaa... (64 hex)"/>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="setOwnerBtn" class="btn">setOwner</button>
+      <button id="setKeyBtn" class="btn">setKey()</button>
+      <button id="rotateKeyBtn" class="btn">rotateKey()</button>
+      <div id="admStatus" class="small"></div>
+    </div>
+  </section>
+
+  <!-- Check -->
+  <section class="card">
+    <h3>Key check (private → public result)</h3>
+    <label>Config</label>
+    <input id="cfgStr2" placeholder="service-x-api"/>
+    <div class="row">
+      <div style="flex:1;min-width:480px">
+        <label>Candidate Key (32 bytes hex)</label>
+        <input id="candKeyHex" placeholder="0x..."/>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="checkBtn" class="btn teal">checkKey()</button>
+      <div id="chkStatus" class="small"></div>
+    </div>
+    <div id="chkTx" class="status"></div>
+    <div class="row" style="margin-top:8px">
+      <div style="flex:1"><label>Check ID</label><pre id="checkIdBox">—</pre></div>
+      <div style="flex:2"><label>Handle (ok)</label><pre id="handleBox">—</pre></div>
+    </div>
+  </section>
+
+  <!-- Decrypt -->
+  <section class="card">
+    <h3>Decrypt result</h3>
+    <label>Config</label>
+    <input id="cfgStr3" placeholder="service-x-api"/>
+    <div class="row">
+      <div style="flex:1;min-width:240px">
+        <label>Check ID</label>
+        <input id="checkId" type="number" min="0" step="1"/>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="getHandleBtn" class="btn">resultHandle()</button>
+      <button id="publicDecBtn" class="btn teal">Public decrypt</button>
+      <div id="decStatus" class="small"></div>
+    </div>
+    <div style="margin-top:8px"><label>Result</label><div id="outBox" class="result">—</div></div>
+  </section>
+
+  <footer style="color:#64748b;text-align:center;margin-top:18px">Built with Zama FHEVM • Secret API Config</footer>
+</main>
+
+<script type="module">
+  import { BrowserProvider, Contract, getAddress, keccak256, toUtf8Bytes } from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
+  import * as ZAMA_SDK from "https://cdn.zama.ai/relayer-sdk-js/0.2.0/relayer-sdk-js.js"; // v0.2.x
+
+  // ===== CONFIG =====
+  const CONFIG = {
+    NETWORK_NAME: "Sepolia",
+    CHAIN_ID_HEX: "0xaa36a7",
+    RELAYER_URL: "https://relayer.testnet.zama.cloud",
+    CONTRACT_ADDRESS: "0xa3b3Ad32BADa4c9aB215f59ECce1ACafe28fC969" // <= адрес деплоя
+  };
+
+  // ===== ABI =====
+  const ABI = [
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"address","name":"newOwner","type":"address"}],"name":"setOwner","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"externalEuint64","name":"k0","type":"bytes32"},{"internalType":"externalEuint64","name":"k1","type":"bytes32"},{"internalType":"externalEuint64","name":"k2","type":"bytes32"},{"internalType":"externalEuint64","name":"k3","type":"bytes32"},{"internalType":"bytes","name":"attestation","type":"bytes"}],"name":"setKey","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"externalEuint64","name":"k0","type":"bytes32"},{"internalType":"externalEuint64","name":"k1","type":"bytes32"},{"internalType":"externalEuint64","name":"k2","type":"bytes32"},{"internalType":"externalEuint64","name":"k3","type":"bytes32"},{"internalType":"bytes","name":"attestation","type":"bytes"}],"name":"rotateKey","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"externalEuint64","name":"c0","type":"bytes32"},{"internalType":"externalEuint64","name":"c1","type":"bytes32"},{"internalType":"externalEuint64","name":"c2","type":"bytes32"},{"internalType":"externalEuint64","name":"c3","type":"bytes32"},{"internalType":"bytes","name":"attestation","type":"bytes"}],"name":"checkKey","outputs":[{"internalType":"uint256","name":"checkId","type":"uint256"}],"stateMutability":"nonpayable","type":"function"},
+
+    {"anonymous":false,"inputs":[
+        {"indexed":true,"internalType":"bytes32","name":"configId","type":"bytes32"},
+        {"indexed":true,"internalType":"uint256","name":"checkId","type":"uint256"},
+        {"indexed":false,"internalType":"bytes32","name":"okHandle","type":"bytes32"}],"name":"KeyCheck","type":"event"},
+
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"uint256","name":"checkId","type":"uint256"},{"internalType":"address","name":"to","type":"address"}],"name":"grantAccess","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"anonymous":false,"inputs":[
+        {"indexed":true,"internalType":"bytes32","name":"configId","type":"bytes32"},
+        {"indexed":true,"internalType":"uint256","name":"checkId","type":"uint256"},
+        {"indexed":true,"internalType":"address","name":"to","type":"address"}],"name":"AccessGranted","type":"event"},
+
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"uint256","name":"checkId","type":"uint256"}],"name":"makeCheckPublic","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"anonymous":false,"inputs":[
+        {"indexed":true,"internalType":"bytes32","name":"configId","type":"bytes32"},
+        {"indexed":true,"internalType":"uint256","name":"checkId","type":"uint256"}],"name":"CheckPublic","type":"event"},
+
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"uint256","name":"checkId","type":"uint256"},{"internalType":"bool","name":"okPlain","type":"bool"}],"name":"finalizeUse","outputs":[],"stateMutability":"nonpayable","type":"function"},
+    {"anonymous":false,"inputs":[
+        {"indexed":true,"internalType":"bytes32","name":"configId","type":"bytes32"},
+        {"indexed":true,"internalType":"uint256","name":"checkId","type":"uint256"},
+        {"indexed":false,"internalType":"bool","name":"okPlain","type":"bool"}],"name":"Finalized","type":"event"},
+
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"},{"internalType":"uint256","name":"checkId","type":"uint256"}],"name":"resultHandle","outputs":[{"internalType":"bytes32","name":"","type":"bytes32"}],"stateMutability":"view","type":"function"},
+    {"inputs":[{"internalType":"bytes32","name":"configId","type":"bytes32"}],"name":"ownerOf","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"}
+  ];
+
+  // ===== Helpers =====
+  const $ = s => document.querySelector(s);
+  const toHex = u8 => '0x' + Array.from(u8, b => b.toString(16).padStart(2,'0')).join('');
+  const short = a => a ? a.slice(0,6) + '…' + a.slice(-4) : '—';
+  const toConfigId = s => keccak256(toUtf8Bytes(String(s||'default')));
+
+  // Разбиваем 32-байтный hex на 4 части по 64 бита (LE: младшие 8 байт = part0)
+  function splitKey64le(hex){
+    let h = (hex || '').trim().toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(h)) throw new Error('Expected 32-bytes hex ex. 0x..64hex');
+    h = h.slice(2);
+    // LE: part0 = байты [0..15]? Строго 4×8 байт = 16 байт? (опечатка) — 32 байта total = 4×8 байт
+    // разобьём на 4 чанка по 16 символов (8 байт)
+    const chunks = [h.slice(48,64), h.slice(32,48), h.slice(16,32), h.slice(0,16)]; // little-endian по словам
+    return chunks.map(cs => BigInt('0x' + cs));
+  }
+
+  // UI refs
+  const netBadge=$('#netBadge'), ctrBadge=$('#ctrBadge'), connectBtn=$('#connectBtn');
+
+  const cfgStr=$('#cfgStr'), ownerAddr=$('#ownerAddr'), apiKeyHex=$('#apiKeyHex'),
+          setOwnerBtn=$('#setOwnerBtn'), setKeyBtn=$('#setKeyBtn'), rotateKeyBtn=$('#rotateKeyBtn'), admStatus=$('#admStatus');
+
+  const cfgStr2=$('#cfgStr2'), candKeyHex=$('#candKeyHex'), checkBtn=$('#checkBtn'), chkStatus=$('#chkStatus'), chkTx=$('#chkTx'), checkIdBox=$('#checkIdBox'), handleBox=$('#handleBox');
+
+  const cfgStr3=$('#cfgStr3'), checkId=$('#checkId'), getHandleBtn=$('#getHandleBtn'), publicDecBtn=$('#publicDecBtn'), decStatus=$('#decStatus'), outBox=$('#outBox');
+
+  // State
+  let provider, signer, address, contract, relayer;
+
+  netBadge.textContent = `Network: ${CONFIG.NETWORK_NAME}`;
+  ctrBadge.textContent = `Contract: ${short(CONFIG.CONTRACT_ADDRESS)}`;
+
+  async function initRelayer(){
+    if (relayer) return relayer;
+    await ZAMA_SDK.initSDK();
+    const { createInstance, SepoliaConfig } = ZAMA_SDK;
+    relayer = await createInstance({ ...SepoliaConfig, relayerUrl: CONFIG.RELAYER_URL, network: window.ethereum, debug: true });
+    return relayer;
+  }
+
+  async function connect(){
+    if(!window.ethereum) throw new Error('Установите MetaMask');
+    provider = new BrowserProvider(window.ethereum);
+    await provider.send('eth_requestAccounts', []);
+    const net = await provider.getNetwork();
+    if (net.chainId !== 11155111n) {
+      try { await provider.send('wallet_switchEthereumChain', [{ chainId: CONFIG.CHAIN_ID_HEX }]); } catch {}
+    }
+    signer = await provider.getSigner();
+    address = await signer.getAddress();
+    contract = new Contract(getAddress(CONFIG.CONTRACT_ADDRESS), ABI, signer);
+    connectBtn.textContent = short(address);
+    await initRelayer();
+  }
+  connectBtn.addEventListener('click', async ()=>{ try{ await connect(); } catch(e){ alert(e.message||e); } });
+
+  // Admin
+  setOwnerBtn.addEventListener('click', async ()=>{
+    try{
+      if(!contract) await connect();
+      const id = toConfigId(cfgStr.value);
+      const own = getAddress(ownerAddr.value.trim());
+      admStatus.textContent='Submitting…';
+      const tx = await contract.setOwner(id, own);
+      await tx.wait();
+      admStatus.textContent='Owner set';
+    }catch(e){ console.error(e); admStatus.textContent='Error: '+(e.reason||e.message||String(e)); }
+  });
+
+  async function encryptKeyParts(hex){
+    const parts = splitKey64le(hex); // [p0..p3] как BigInt
+    const r = await initRelayer();
+    const enc = r.createEncryptedInput(getAddress(CONFIG.CONTRACT_ADDRESS), getAddress(address));
+    // SDK 0.2.x: add64 / addUint64
+    if (enc.add64) { parts.forEach(v => enc.add64(v)); }
+    else if (enc.addUint64) { parts.forEach(v => enc.addUint64(v)); }
+    else throw new Error('SDK without add64/addUint64');
+    const { handles, inputProof } = await enc.encrypt();
+    const h = handles.map(x => typeof x==='string'?x:toHex(x));
+    const att = typeof inputProof==='string'?(inputProof.startsWith('0x')?inputProof:('0x'+inputProof)):toHex(inputProof);
+    return { h, att };
+  }
+
+  setKeyBtn.addEventListener('click', async ()=>{
+    try{
+      if(!contract) await connect();
+      const id = toConfigId(cfgStr.value);
+      const { h, att } = await encryptKeyParts(apiKeyHex.value.trim());
+      admStatus.textContent='Submitting setKey…';
+      const tx = await contract.setKey(id, h[0], h[1], h[2], h[3], att);
+      await tx.wait();
+      admStatus.textContent='Key set';
+    }catch(e){ console.error(e); admStatus.textContent='Error: '+(e.reason||e.message||String(e)); }
+  });
+
+  rotateKeyBtn.addEventListener('click', async ()=>{
+    try{
+      if(!contract) await connect();
+      const id = toConfigId(cfgStr.value);
+      const { h, att } = await encryptKeyParts(apiKeyHex.value.trim());
+      admStatus.textContent='Submitting rotateKey…';
+      const tx = await contract.rotateKey(id, h[0], h[1], h[2], h[3], att);
+      await tx.wait();
+      admStatus.textContent='Key rotated';
+    }catch(e){ console.error(e); admStatus.textContent='Error: '+(e.reason||e.message||String(e)); }
+  });
+
+  // Check
+  checkBtn.addEventListener('click', async ()=>{
+    try{
+      if(!contract) await connect();
+      const id = toConfigId(cfgStr2.value);
+      const { h, att } = await encryptKeyParts(candKeyHex.value.trim());
+      chkStatus.textContent='Submitting checkKey…';
+      const tx = await contract.checkKey(id, h[0], h[1], h[2], h[3], att);
+      chkTx.textContent='TX: '+tx.hash;
+      const rcpt = await tx.wait();
+      const ev = rcpt.logs.map(l=>{ try{return contract.interface.parseLog(l);}catch{return null;} }).find(x=>x && x.name==='KeyCheck');
+      if (!ev) throw new Error('KeyCheck not found');
+      const checkId = ev.args.checkId?.toString?.() ?? ev.args[1].toString();
+      const handle = String(ev.args.okHandle ?? ev.args[2]);
+      checkIdBox.textContent = checkId;
+      handleBox.textContent = handle;
+
+      // авто-подстановка
+      document.querySelector('#cfgStr3').value = cfgStr2.value;
+      document.querySelector('#checkId').value = checkId;
+
+      chkStatus.textContent='Done';
+    }catch(e){ console.error(e); chkStatus.textContent='Error: '+(e.reason||e.message||String(e)); }
+  });
+
+  // Get handle
+  getHandleBtn.addEventListener('click', async ()=>{
+    try{
+      if(!contract) await connect();
+      const id = toConfigId(cfgStr3.value);
+      const cid = BigInt((document.querySelector('#checkId').value||'0'));
+      decStatus.textContent='Fetching…';
+      const h = await contract.resultHandle(id, cid);
+      handleBox.textContent = String(h);
+      decStatus.textContent='OK';
+    }catch(e){ console.error(e); decStatus.textContent='Error: '+(e.reason||e.message||String(e)); }
+  });
+
+  // Public decrypt (SDK 0.2.x — массив строк!)
+  publicDecBtn.addEventListener('click', async ()=>{
+    try{
+      const h = handleBox.textContent.trim();
+      if (!h || h==='—') throw new Error('Use handle first');
+      decStatus.textContent='publicDecrypt…';
+      const r = await initRelayer();
+      const values = await r.publicDecrypt([ h ]);
+      const key = values[h] !== undefined ? h : Object.keys(values).find(k => k.toLowerCase()===h.toLowerCase());
+      if (!key) throw new Error('Handle not found in relayer response');
+      const v = Number(values[key]);
+      outBox.textContent = (v===1) ? '✅ Success' : (v===0) ? '❌ Wrong key' : String(values[key]);
+      decStatus.textContent='Done';
+    }catch(e){ console.error(e); decStatus.textContent='Ошибка: '+(e.reason||e.message||String(e)); }
+  });
+</script>
+</body>
+</html>
